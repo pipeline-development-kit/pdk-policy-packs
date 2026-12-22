@@ -10,11 +10,11 @@ script="$here/../scripts/sync-spec.sh"
 work=$(mktemp -d "${TMPDIR:-/tmp}/sync-spec-test.XXXXXX")
 trap 'rm -rf "$work"' EXIT INT TERM
 
-# Stub curl: records the call and fails.
+# Stub curl: records each argument on its own line, then fails.
 mkdir -p "$work/bin"
 cat > "$work/bin/curl" <<'EOF'
 #!/bin/sh
-echo "curl $*" >> "$CURL_LOG"
+for arg in "$@"; do printf '%s\n' "$arg"; done >> "$CURL_LOG"
 exit 97
 EOF
 chmod +x "$work/bin/curl"
@@ -24,7 +24,7 @@ export PATH CURL_LOG
 # Keep macOS tar from adding AppleDouble (._*) entries to test archives.
 COPYFILE_DISABLE=1
 export COPYFILE_DISABLE
-unset PDK_SPEC_TARBALL
+unset PDK_SPEC_TARBALL  # the download test relies on it being unset
 
 failures=0
 total=0
@@ -79,16 +79,18 @@ run_sync() {
   (cd "$1" && sh scripts/sync-spec.sh) > "$work/out" 2> "$work/err"
 }
 
+# check TEST [curl-expected]: runs TEST; unless curl-expected is given, also
+# fails the test if curl was called at all.
 check() {
   total=$((total + 1))
   : > "$CURL_LOG"
   # Not inside `if`: errexit would be ignored there, hiding failed assertions.
   ( set -e; "$1" )
   rc=$?
-  if [ "$rc" -eq 0 ] && [ ! -s "$CURL_LOG" ]; then
+  if [ "$rc" -eq 0 ] && { [ "${2:-}" = curl-expected ] || [ ! -s "$CURL_LOG" ]; }; then
     echo "ok   $1"
   else
-    [ -s "$CURL_LOG" ] && echo "     curl was called: $(cat "$CURL_LOG")"
+    [ -s "$CURL_LOG" ] && echo "     curl was called with: $(tr '\n' ' ' < "$CURL_LOG")"
     echo "FAIL $1"
     sed 's/^/     stdout: /' "$work/out" 2>/dev/null
     sed 's/^/     stderr: /' "$work/err" 2>/dev/null
@@ -111,7 +113,7 @@ half_pinned_version_only_fails_vendor_untouched() {
   build_tarball "$work/t.tar.gz"
   write_lock "$repo" '"0.1.0"' null
   if PDK_SPEC_TARBALL="$work/t.tar.gz" run_sync "$repo"; then return 1; fi
-  grep -q '^sync-spec: ' "$work/err"  # failed with a diagnostic, not by accident
+  [ "$(cat "$work/err")" = 'sync-spec: spec.lock: "sha256" must be 64 hex characters when pinned (got: null)' ]
   [ "$(manifest "$repo/vendor/spec")" = "$before" ]
 }
 
@@ -122,7 +124,7 @@ half_pinned_sha_only_fails_vendor_untouched() {
   build_tarball "$work/t.tar.gz"
   write_lock "$repo" null "\"$(sha256_of "$work/t.tar.gz")\""
   if PDK_SPEC_TARBALL="$work/t.tar.gz" run_sync "$repo"; then return 1; fi
-  grep -q '^sync-spec: ' "$work/err"  # failed with a diagnostic, not by accident
+  [ "$(cat "$work/err")" = 'sync-spec: spec.lock: "version" must be a semver string when pinned (got: null)' ]
   [ "$(manifest "$repo/vendor/spec")" = "$before" ]
 }
 
@@ -132,7 +134,7 @@ missing_tarball_fails_vendor_untouched() {
   before=$(manifest "$repo/vendor/spec")
   write_lock "$repo" '"0.1.0"' "\"$(printf 'a%.0s' $(seq 64))\""
   if PDK_SPEC_TARBALL="$work/does-not-exist.tar.gz" run_sync "$repo"; then return 1; fi
-  grep -q '^sync-spec: ' "$work/err"  # failed with a diagnostic, not by accident
+  [ "$(cat "$work/err")" = "sync-spec: PDK_SPEC_TARBALL does not exist: $work/does-not-exist.tar.gz" ]
   [ "$(manifest "$repo/vendor/spec")" = "$before" ]
 }
 
@@ -141,10 +143,10 @@ checksum_mismatch_fails_vendor_untouched() {
   seed_vendor "$repo"
   before=$(manifest "$repo/vendor/spec")
   build_tarball "$work/t.tar.gz"
-  write_lock "$repo" '"0.1.0"' "\"$(printf '0%.0s' $(seq 64))\""
+  zeros=$(printf '0%.0s' $(seq 64))
+  write_lock "$repo" '"0.1.0"' "\"$zeros\""
   if PDK_SPEC_TARBALL="$work/t.tar.gz" run_sync "$repo"; then return 1; fi
-  grep -q '^sync-spec: ' "$work/err"  # failed with a diagnostic, not by accident
-  grep -q 'checksum' "$work/err"
+  [ "$(cat "$work/err")" = "sync-spec: checksum mismatch for pdk-spec 0.1.0: spec.lock expects $zeros, tarball is $(sha256_of "$work/t.tar.gz")" ]
   [ "$(manifest "$repo/vendor/spec")" = "$before" ]
 }
 
@@ -157,6 +159,18 @@ matching_checksum_vendors_exact_contents() {
   [ "$(manifest "$repo/vendor/spec")" = "$(cat "$work/t.tar.gz.manifest")" ]
   [ ! -e "$repo/vendor/spec/stale.txt" ]
   [ ! -e "$repo/vendor/spec/schema/old.json" ]
+}
+
+download_uses_release_url_and_failure_leaves_vendor_untouched() {
+  repo=$(new_repo)
+  seed_vendor "$repo"
+  before=$(manifest "$repo/vendor/spec")
+  write_lock "$repo" '"1.2.3"' "\"$(printf 'a%.0s' $(seq 64))\""
+  url="https://github.com/pipeline-development-kit/pdk-spec/releases/download/v1.2.3/pdk-spec-1.2.3.tar.gz"
+  if run_sync "$repo"; then return 1; fi
+  [ "$(tail -n 1 "$CURL_LOG")" = "$url" ]
+  [ "$(cat "$work/err")" = "sync-spec: download failed: $url" ]
+  [ "$(manifest "$repo/vendor/spec")" = "$before" ]
 }
 
 curl_stub_fails_if_called() {
@@ -173,6 +187,7 @@ check half_pinned_sha_only_fails_vendor_untouched
 check missing_tarball_fails_vendor_untouched
 check checksum_mismatch_fails_vendor_untouched
 check matching_checksum_vendors_exact_contents
+check download_uses_release_url_and_failure_leaves_vendor_untouched curl-expected
 check curl_stub_fails_if_called
 
 echo "sync-spec: $((total - failures))/$total passed"
