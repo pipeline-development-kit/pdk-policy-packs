@@ -113,7 +113,7 @@ half_pinned_version_only_fails_vendor_untouched() {
   build_tarball "$work/t.tar.gz"
   write_lock "$repo" '"0.1.0"' null
   if PDK_SPEC_TARBALL="$work/t.tar.gz" run_sync "$repo"; then return 1; fi
-  [ "$(cat "$work/err")" = 'sync-spec: spec.lock: "sha256" must be 64 hex characters when pinned (got: null)' ]
+  [ "$(cat "$work/err")" = 'sync-spec: spec.lock: "sha256" must be 64 lowercase hex characters when pinned (got: null)' ]
   [ "$(manifest "$repo/vendor/spec")" = "$before" ]
 }
 
@@ -159,7 +159,7 @@ uppercase_sha256_is_rejected_vendor_untouched() {
   upper=$(sha256_of "$work/t.tar.gz" | tr 'a-f' 'A-F')
   write_lock "$repo" '"0.1.0"' "\"$upper\""
   if PDK_SPEC_TARBALL="$work/t.tar.gz" run_sync "$repo"; then return 1; fi
-  grep -q '^sync-spec: .*sha256' "$work/err"
+  [ "$(cat "$work/err")" = "sync-spec: spec.lock: \"sha256\" must be 64 lowercase hex characters when pinned (got: $upper)" ]
   [ "$(manifest "$repo/vendor/spec")" = "$before" ]
 }
 
