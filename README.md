@@ -2,7 +2,7 @@
 
 The built-in Cedar policy packs (`baseline`, `supply-chain`, `data`, `github-hardening`), each with schema fragments and positive and negative tests. The `pdk` CLI embeds a pinned release as `builtin:<name>`.
 
-> Status: not started. Implementation follows the [pdk specification](https://github.com/pipeline-development-kit/pdk-spec/blob/main/docs/spec.md).
+> Status: repository skeleton in place (WP-01); the packs arrive in WP18. Implementation follows the [pdk specification](https://github.com/pipeline-development-kit/pdk-spec/blob/main/docs/spec.md).
 
 Part of the [pipeline-development-kit](https://github.com/pipeline-development-kit) project. The specification, architecture decisions and shared schemas live in [`pdk-spec`](https://github.com/pipeline-development-kit/pdk-spec).
 
@@ -31,7 +31,7 @@ None pinned yet: `spec.lock` is unpinned until `pdk-spec` v0.1.0 is released.
 
 ## Toolchain
 
-Cedar; tests run with `pdk policy test` against conformance fixtures vendored from `pdk-spec`. Until then, the repository needs `just`, Python 3 with `pip`, a POSIX shell, `curl`, `tar`, `gzip`, and `sha256sum` or `shasum`.
+Cedar; tests run with `pdk policy test` against conformance fixtures vendored from `pdk-spec`. Until then, the repository needs `just`, Python 3 with `pip`, a POSIX shell, `curl`, `tar`, `gzip`, and `sha256sum` or `shasum`. CI pins just 1.60.0 and Python 3.12.16.
 
 | Recipe | What it does here |
 | --- | --- |
