@@ -1,0 +1,179 @@
+#!/bin/sh
+# WP-01 acceptance tests for scripts/sync-spec.sh (pdk-spec ADR 015).
+# No network: a stub curl that fails if called sits first on PATH, and every
+# tarball is built at test time and passed through PDK_SPEC_TARBALL.
+set -u
+
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+script="$here/../scripts/sync-spec.sh"
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/sync-spec-test.XXXXXX")
+trap 'rm -rf "$work"' EXIT INT TERM
+
+# Stub curl: records the call and fails.
+mkdir -p "$work/bin"
+cat > "$work/bin/curl" <<'EOF'
+#!/bin/sh
+echo "curl $*" >> "$CURL_LOG"
+exit 97
+EOF
+chmod +x "$work/bin/curl"
+PATH="$work/bin:$PATH"
+CURL_LOG="$work/curl.log"
+export PATH CURL_LOG
+# Keep macOS tar from adding AppleDouble (._*) entries to test archives.
+COPYFILE_DISABLE=1
+export COPYFILE_DISABLE
+unset PDK_SPEC_TARBALL
+
+failures=0
+total=0
+
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | cut -d' ' -f1
+  else
+    shasum -a 256 "$1" | cut -d' ' -f1
+  fi
+}
+
+# new_repo: prints the path of a fresh consumer repository holding the script.
+new_repo() {
+  repo=$(mktemp -d "$work/repo.XXXXXX")
+  mkdir -p "$repo/scripts"
+  if [ -f "$script" ]; then cp "$script" "$repo/scripts/sync-spec.sh"; fi
+  printf '%s\n' "$repo"
+}
+
+# write_lock REPO VERSION SHA256: each value is a JSON literal (null or "...").
+write_lock() {
+  printf '{"version": %s, "sha256": %s}\n' "$2" "$3" > "$1/spec.lock"
+}
+
+# seed_vendor REPO: puts an existing vendored spec in place, including a stale file.
+seed_vendor() {
+  mkdir -p "$1/vendor/spec/schema" "$1/vendor/spec/conformance"
+  echo '{"old": true}' > "$1/vendor/spec/schema/old.json"
+  echo 'stale' > "$1/vendor/spec/stale.txt"
+}
+
+# manifest DIR: every path plus a checksum of every file, sorted.
+manifest() {
+  (cd "$1" && find . -print | LC_ALL=C sort && find . -type f -exec cksum {} + | LC_ALL=C sort)
+}
+
+# build_tarball OUT: a pdk-spec release tarball with no top-level directory.
+build_tarball() {
+  src="$work/src.$$"
+  rm -rf "$src"
+  mkdir -p "$src/schema/ir" "$src/conformance/ir/basic"
+  echo '{"$id": "ir/v1"}' > "$src/schema/ir/v1.json"
+  echo '{"pipelines": []}' > "$src/conformance/ir/basic/ir.json"
+  echo '# basic' > "$src/conformance/ir/basic/README.md"
+  (cd "$src" && tar -cf - schema conformance) | gzip -c > "$1"
+  manifest "$src" > "$1.manifest"
+  rm -rf "$src"
+}
+
+run_sync() {
+  (cd "$1" && sh scripts/sync-spec.sh) > "$work/out" 2> "$work/err"
+}
+
+check() {
+  total=$((total + 1))
+  : > "$CURL_LOG"
+  # Not inside `if`: errexit would be ignored there, hiding failed assertions.
+  ( set -e; "$1" )
+  rc=$?
+  if [ "$rc" -eq 0 ] && [ ! -s "$CURL_LOG" ]; then
+    echo "ok   $1"
+  else
+    [ -s "$CURL_LOG" ] && echo "     curl was called: $(cat "$CURL_LOG")"
+    echo "FAIL $1"
+    sed 's/^/     stdout: /' "$work/out" 2>/dev/null
+    sed 's/^/     stderr: /' "$work/err" 2>/dev/null
+    failures=$((failures + 1))
+  fi
+}
+
+unpinned_is_noop() {
+  repo=$(new_repo)
+  write_lock "$repo" null null
+  run_sync "$repo"
+  [ "$(cat "$work/out")" = "spec.lock is unpinned; nothing to sync" ]
+  [ ! -e "$repo/vendor" ]
+}
+
+half_pinned_version_only_fails_vendor_untouched() {
+  repo=$(new_repo)
+  seed_vendor "$repo"
+  before=$(manifest "$repo/vendor/spec")
+  build_tarball "$work/t.tar.gz"
+  write_lock "$repo" '"0.1.0"' null
+  if PDK_SPEC_TARBALL="$work/t.tar.gz" run_sync "$repo"; then return 1; fi
+  grep -q '^sync-spec: ' "$work/err"  # failed with a diagnostic, not by accident
+  [ "$(manifest "$repo/vendor/spec")" = "$before" ]
+}
+
+half_pinned_sha_only_fails_vendor_untouched() {
+  repo=$(new_repo)
+  seed_vendor "$repo"
+  before=$(manifest "$repo/vendor/spec")
+  build_tarball "$work/t.tar.gz"
+  write_lock "$repo" null "\"$(sha256_of "$work/t.tar.gz")\""
+  if PDK_SPEC_TARBALL="$work/t.tar.gz" run_sync "$repo"; then return 1; fi
+  grep -q '^sync-spec: ' "$work/err"  # failed with a diagnostic, not by accident
+  [ "$(manifest "$repo/vendor/spec")" = "$before" ]
+}
+
+missing_tarball_fails_vendor_untouched() {
+  repo=$(new_repo)
+  seed_vendor "$repo"
+  before=$(manifest "$repo/vendor/spec")
+  write_lock "$repo" '"0.1.0"' "\"$(printf 'a%.0s' $(seq 64))\""
+  if PDK_SPEC_TARBALL="$work/does-not-exist.tar.gz" run_sync "$repo"; then return 1; fi
+  grep -q '^sync-spec: ' "$work/err"  # failed with a diagnostic, not by accident
+  [ "$(manifest "$repo/vendor/spec")" = "$before" ]
+}
+
+checksum_mismatch_fails_vendor_untouched() {
+  repo=$(new_repo)
+  seed_vendor "$repo"
+  before=$(manifest "$repo/vendor/spec")
+  build_tarball "$work/t.tar.gz"
+  write_lock "$repo" '"0.1.0"' "\"$(printf '0%.0s' $(seq 64))\""
+  if PDK_SPEC_TARBALL="$work/t.tar.gz" run_sync "$repo"; then return 1; fi
+  grep -q '^sync-spec: ' "$work/err"  # failed with a diagnostic, not by accident
+  grep -q 'checksum' "$work/err"
+  [ "$(manifest "$repo/vendor/spec")" = "$before" ]
+}
+
+matching_checksum_vendors_exact_contents() {
+  repo=$(new_repo)
+  seed_vendor "$repo"
+  build_tarball "$work/t.tar.gz"
+  write_lock "$repo" '"0.1.0"' "\"$(sha256_of "$work/t.tar.gz")\""
+  PDK_SPEC_TARBALL="$work/t.tar.gz" run_sync "$repo"
+  [ "$(manifest "$repo/vendor/spec")" = "$(cat "$work/t.tar.gz.manifest")" ]
+  [ ! -e "$repo/vendor/spec/stale.txt" ]
+  [ ! -e "$repo/vendor/spec/schema/old.json" ]
+}
+
+curl_stub_fails_if_called() {
+  # Guards the guard: the stub must be the curl the script would find.
+  [ "$(command -v curl)" = "$work/bin/curl" ]
+  if curl https://example.invalid 2>/dev/null; then return 1; fi
+  [ -s "$CURL_LOG" ]
+  : > "$CURL_LOG"
+}
+
+check unpinned_is_noop
+check half_pinned_version_only_fails_vendor_untouched
+check half_pinned_sha_only_fails_vendor_untouched
+check missing_tarball_fails_vendor_untouched
+check checksum_mismatch_fails_vendor_untouched
+check matching_checksum_vendors_exact_contents
+check curl_stub_fails_if_called
+
+echo "sync-spec: $((total - failures))/$total passed"
+[ "$failures" -eq 0 ]
