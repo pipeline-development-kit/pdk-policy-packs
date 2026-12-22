@@ -23,10 +23,9 @@ STANDARD_RECIPES = [
     "sync-spec",
 ]
 
-# SHA-256 of the Apache-2.0 text as committed in every pdk repository: the
-# apache.org LICENSE-2.0.txt with its leading blank line dropped and one extra
-# blank line at the end (the same text as pdk-spec's LICENSE).
-APACHE_2_SHA256 = "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c"
+# SHA-256 of the verbatim apache.org LICENSE-2.0.txt, byte for byte: the same
+# LICENSE file as pdk-cli and the other pdk repositories.
+APACHE_2_SHA256 = "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
 
 
 def just(*args):
