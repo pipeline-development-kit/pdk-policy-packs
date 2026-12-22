@@ -150,6 +150,19 @@ checksum_mismatch_fails_vendor_untouched() {
   [ "$(manifest "$repo/vendor/spec")" = "$before" ]
 }
 
+uppercase_sha256_is_rejected_vendor_untouched() {
+  # spec.lock holds lowercase hex (ADR 015); the right digest in uppercase is still rejected.
+  repo=$(new_repo)
+  seed_vendor "$repo"
+  before=$(manifest "$repo/vendor/spec")
+  build_tarball "$work/t.tar.gz"
+  upper=$(sha256_of "$work/t.tar.gz" | tr 'a-f' 'A-F')
+  write_lock "$repo" '"0.1.0"' "\"$upper\""
+  if PDK_SPEC_TARBALL="$work/t.tar.gz" run_sync "$repo"; then return 1; fi
+  grep -q '^sync-spec: .*sha256' "$work/err"
+  [ "$(manifest "$repo/vendor/spec")" = "$before" ]
+}
+
 matching_checksum_vendors_exact_contents() {
   repo=$(new_repo)
   seed_vendor "$repo"
@@ -186,6 +199,7 @@ check half_pinned_version_only_fails_vendor_untouched
 check half_pinned_sha_only_fails_vendor_untouched
 check missing_tarball_fails_vendor_untouched
 check checksum_mismatch_fails_vendor_untouched
+check uppercase_sha256_is_rejected_vendor_untouched
 check matching_checksum_vendors_exact_contents
 check download_uses_release_url_and_failure_leaves_vendor_untouched curl-expected
 check curl_stub_fails_if_called
