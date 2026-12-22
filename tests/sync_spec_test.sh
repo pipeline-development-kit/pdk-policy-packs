@@ -150,6 +150,18 @@ checksum_mismatch_fails_vendor_untouched() {
   [ "$(manifest "$repo/vendor/spec")" = "$before" ]
 }
 
+failure_without_prior_vendor_leaves_no_vendor_spec() {
+  repo=$(new_repo)
+  build_tarball "$work/t.tar.gz"
+  zeros=$(printf '0%.0s' $(seq 64))
+  write_lock "$repo" '"0.1.0"' "\"$zeros\""
+  if PDK_SPEC_TARBALL="$work/t.tar.gz" run_sync "$repo"; then return 1; fi
+  [ "$(cat "$work/err")" = "sync-spec: checksum mismatch for pdk-spec 0.1.0: spec.lock expects $zeros, tarball is $(sha256_of "$work/t.tar.gz")" ]
+  [ ! -e "$repo/vendor/spec" ]
+  # No staging directories are left behind either.
+  [ -z "$(ls -A "$repo/vendor" 2>/dev/null)" ]
+}
+
 uppercase_sha256_is_rejected_vendor_untouched() {
   # spec.lock holds lowercase hex (ADR 015); the right digest in uppercase is still rejected.
   repo=$(new_repo)
@@ -199,6 +211,7 @@ check half_pinned_version_only_fails_vendor_untouched
 check half_pinned_sha_only_fails_vendor_untouched
 check missing_tarball_fails_vendor_untouched
 check checksum_mismatch_fails_vendor_untouched
+check failure_without_prior_vendor_leaves_no_vendor_spec
 check uppercase_sha256_is_rejected_vendor_untouched
 check matching_checksum_vendors_exact_contents
 check download_uses_release_url_and_failure_leaves_vendor_untouched curl-expected
