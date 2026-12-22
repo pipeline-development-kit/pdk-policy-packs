@@ -7,6 +7,7 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -92,7 +93,7 @@ class LintDiscoveryTests(unittest.TestCase):
 
     def test_checker_without_arguments_finds_every_malformed_file(self):
         repo = self.plant()
-        result = repo.run("python3", "scripts/check_wellformed.py")
+        result = repo.run(sys.executable, "scripts/check_wellformed.py")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertEqual(self.reported_files(result.stdout), self.REPORTED)
         self.assertIn("2/7 files well-formed", result.stderr)

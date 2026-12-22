@@ -198,6 +198,19 @@ download_uses_release_url_and_failure_leaves_vendor_untouched() {
   [ "$(manifest "$repo/vendor/spec")" = "$before" ]
 }
 
+test_recipe_runs_the_unittest_suite() {
+  # Cross-check: the Python suite asserts that `just test` runs this shell suite,
+  # and this shell case asserts that `just test` runs the Python suite, so
+  # deleting either line from the recipe is caught by the suite that remains.
+  just --justfile "$here/../justfile" --dump --dump-format json > "$work/dump.json"
+  python3 -I -c '
+import json, sys
+recipe = json.load(open(sys.argv[1]))["recipes"]["test"]
+lines = ["".join(p for p in line if isinstance(p, str)) for line in recipe["body"]]
+sys.exit(0 if sys.argv[2] in lines else 1)
+' "$work/dump.json" "python3 -m unittest discover -s tests -p 'test_*.py' -v"
+}
+
 curl_stub_fails_if_called() {
   # Guards the guard: the stub must be the curl the script would find.
   [ "$(command -v curl)" = "$work/bin/curl" ]
@@ -215,6 +228,7 @@ check failure_without_prior_vendor_leaves_no_vendor_spec
 check uppercase_sha256_is_rejected_vendor_untouched
 check matching_checksum_vendors_exact_contents
 check download_uses_release_url_and_failure_leaves_vendor_untouched curl-expected
+check test_recipe_runs_the_unittest_suite
 check curl_stub_fails_if_called
 
 echo "sync-spec: $((total - failures))/$total passed"
