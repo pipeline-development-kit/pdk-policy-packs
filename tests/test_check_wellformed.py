@@ -14,7 +14,7 @@ FIXTURES = ROOT / "tests" / "fixtures" / "lint"
 
 # scripts/sync-spec.sh must stay byte-identical to pdk-cli's canonical copy
 # (pdk-spec ADR 015). Change it in pdk-cli first, then copy it here.
-CANONICAL_SYNC_SPEC_SHA256 = "543e3b10a824f1618eeae312eeefc437f7be6c48b18e0202c5ba6dfa32c151d1"
+CANONICAL_SYNC_SPEC_SHA256 = "0b85078b6df51e6d9217218825893426880502be9e19e851c16bd6898b8a6699"
 
 
 def run_checker(*paths, env=None):
